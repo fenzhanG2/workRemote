@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <title>workRemote — shared terminal</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/css/xterm.min.css" />
+  <style>
+    html, body { margin: 0; height: 100%; background: #1e1e1e; }
+    #term { position: absolute; inset: 0; padding: 4px; }
+    #bar {
+      position: absolute; top: 6px; right: 10px; z-index: 5;
+      font: 12px system-ui, sans-serif; color: #9aa0a6;
+      background: rgba(0,0,0,.45); padding: 3px 8px; border-radius: 6px;
+    }
+    #bar.ok { color: #7ee787; }
+    #bar.bad { color: #ff7b72; }
+    /* On-screen keys that are awkward on phone keyboards. */
+    #keys {
+      position: absolute; bottom: 0; left: 0; right: 0; z-index: 5;
+      display: flex; gap: 6px; padding: 6px; overflow-x: auto;
+      background: rgba(0,0,0,.55); -webkit-overflow-scrolling: touch;
+    }
+    #keys button {
+      flex: 0 0 auto; font: 13px system-ui, sans-serif; color: #ddd;
+      background: #333; border: 1px solid #555; border-radius: 6px;
+      padding: 8px 12px; min-width: 44px;
+    }
+    #keys button:active { background: #555; }
+    @media (hover: hover) and (pointer: fine) { #keys { display: none; } }
+  </style>
+</head>
+<body>
+  <div id="bar">connecting…</div>
+  <div id="term"></div>
+  <div id="keys"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/lib/xterm.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.10.0/lib/addon-fit.min.js"></script>
+  <script>
+    const bar = document.getElementById("bar");
+    const token = new URLSearchParams(location.search).get("token") || "";
+
+    const term = new Terminal({
+      cursorBlink: true,
+      fontSize: 14,
+      fontFamily: "Consolas, Menlo, monospace",
+      scrollback: 5000,
+      theme: { background: "#1e1e1e" },
+    });
+    const fit = new FitAddon.FitAddon();
+    term.loadAddon(fit);
+    term.open(document.getElementById("term"));
+    fit.fit();
+
+    let ws;
+    let reconnectTimer;
+
+    function sendResize() {
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send("\x00resize:" + term.cols + "," + term.rows);
+      }
+    }
+
+    function connect() {
+      const proto = location.protocol === "https:" ? "wss" : "ws";
+      ws = new WebSocket(`${proto}://${location.host}/ws?token=${encodeURIComponent(token)}`);
+
+      ws.onopen = () => {
+        bar.textContent = "● connected";
+        bar.className = "ok";
+        sendResize();
+        term.focus();
+      };
+      ws.onmessage = (e) => term.write(e.data);
+      ws.onclose = () => {
+        bar.textContent = "○ disconnected — retrying";
+        bar.className = "bad";
+        clearTimeout(reconnectTimer);
+        reconnectTimer = setTimeout(connect, 1500);
+      };
+      ws.onerror = () => ws.close();
+    }
+
+    term.onData((d) => {
+      if (ws && ws.readyState === WebSocket.OPEN) ws.send(d);
+    });
+
+    const ro = new ResizeObserver(() => { fit.fit(); sendResize(); });
+    ro.observe(document.getElementById("term"));
+
+    // Mobile helper keys (hidden on desktop via CSS).
+    const KEYS = [
+      ["Esc", "\x1b"], ["Tab", "\t"], ["↑", "\x1b[A"], ["↓", "\x1b[B"],
+      ["←", "\x1b[D"], ["→", "\x1b[C"], ["Enter", "\r"], ["Ctrl-C", "\x03"],
+    ];
+    const keysEl = document.getElementById("keys");
+    for (const [label, seq] of KEYS) {
+      const b = document.createElement("button");
+      b.textContent = label;
+      b.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        if (ws && ws.readyState === WebSocket.OPEN) ws.send(seq);
+        term.focus();
+      });
+      keysEl.appendChild(b);
+    }
+
+    connect();
+  </script>
+</body>
+</html>

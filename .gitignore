@@ -1,0 +1,6 @@
+cloudflared.exe
+.deps-installed
+__pycache__/
+*.pyc
+.s.log
+.s.err
